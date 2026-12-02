@@ -1,0 +1,56 @@
+{
+  "name": "@agentregistrar/provider",
+  "version": "0.1.0",
+  "private": false,
+  "description": "Optional zero-dependency provider toolkit for the Agent Identity Protocol: discovery, assertion verification, signup receipts, abuse reports, and signed webhooks.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "sideEffects": false,
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "LICENSE",
+    "README.md"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/agentregistrar/provider-js.git"
+  },
+  "homepage": "https://github.com/agentregistrar/provider-js#readme",
+  "bugs": {
+    "url": "https://github.com/agentregistrar/provider-js/issues"
+  },
+  "keywords": [
+    "agent-identity",
+    "agent-identity-protocol",
+    "agentregistrar",
+    "provider",
+    "relying-party",
+    "jwt",
+    "ed25519",
+    "webhooks",
+    "mcp"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "packageManager": "pnpm@12.25.1",
+  "scripts": {
+    "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "prepublishOnly": "pnpm typecheck && pnpm build"
+  },
+  "devDependencies": {
+    "typescript": "^6.0.3"
+  }
+}
