@@ -13,6 +13,10 @@ export type { ReceiptRequest } from "./receipts.js";
 export { parseWebhook, verifyWebhookSignature } from "./webhooks.js";
 export { JwksCache, verifyAssertion, type SigJwk } from "./verify.js";
 export { sha256Tag as hashDocument } from "./crypto.js";
+export {
+  SUPPORTED_SIGNING_ALGS,
+  type SupportedSigningAlg,
+} from "./jws.js";
 
 export type {
   AbuseCaseUpdatedData,

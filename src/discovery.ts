@@ -34,6 +34,9 @@ export function buildDiscovery(
     provider_name: config.providerName,
     issuer_allowlist: [...config.issuerAllowlist],
     required_scopes: [...config.scopes],
+    ...(config.signingAlgsSupported !== undefined
+      ? { signing_algs_supported: [...config.signingAlgsSupported] }
+      : {}),
     terms: {
       version: termsVersion,
       url: termsUrl,

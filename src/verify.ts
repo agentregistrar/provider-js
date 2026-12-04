@@ -7,7 +7,12 @@
  * failure.
  */
 
-import { decodeJws, verifyJwsSignature } from "./jws.js";
+import {
+  decodeJws,
+  isSupportedSigningAlg,
+  SUPPORTED_SIGNING_ALGS,
+  verifyJwsSignature,
+} from "./jws.js";
 import {
   fetchJsonLimited,
   isRecord,
@@ -29,7 +34,7 @@ const CLOCK_SKEW_SECONDS = 60;
 const MAX_LIFETIME_SECONDS = 300;
 const JWKS_MAX_AGE_DEFAULT_SECONDS = 300;
 const JWKS_FORCE_REFRESH_COOLDOWN_MS = 30_000;
-const JWKS_MAX_BYTES = 64 * 1024;
+const JWKS_MAX_BYTES = 256 * 1024;
 
 /** The DOM `JsonWebKey` type omits `kid`; signed JWKS entries require one. */
 export interface SigJwk extends JsonWebKey {
@@ -87,6 +92,9 @@ export class JwksCache {
     const keys: SigJwk[] = [];
     const kids = new Set<string>();
     for (const candidate of response.json.keys) {
+      if (isRecord(candidate) && candidate.d !== undefined) {
+        throw new Error("jwks_contains_private_key");
+      }
       if (!isUsableJwk(candidate)) continue;
       if (kids.has(candidate.kid)) {
         throw new Error("jwks_duplicate_kid");
@@ -150,7 +158,7 @@ export async function verifyAssertion(
 
   const header = decoded.header;
   if (
-    header.alg !== "EdDSA" ||
+    !isSupportedSigningAlg(header.alg) ||
     header.typ !== "agent-id+jwt" ||
     typeof header.kid !== "string" ||
     header.kid.length === 0
@@ -158,7 +166,7 @@ export async function verifyAssertion(
     return fail(
       401,
       "invalid_assertion",
-      "Assertion must use alg EdDSA, typ agent-id+jwt, and a kid",
+      `Assertion must use a supported alg (${SUPPORTED_SIGNING_ALGS.join(", ")}), typ agent-id+jwt, and a kid`,
     );
   }
   if ("jku" in header || "x5u" in header) {
@@ -224,7 +232,10 @@ export async function verifyAssertion(
     );
   }
 
-  if (!(await verifyJwsSignature(decoded, key))) {
+  if (
+    (key.alg !== undefined && key.alg !== header.alg) ||
+    !(await verifyJwsSignature(decoded, key))
+  ) {
     return fail(
       401,
       "invalid_assertion",
@@ -491,6 +502,7 @@ function findKey(
 
 function isUsableJwk(value: unknown): value is SigJwk {
   if (!isRecord(value)) return false;
+  if (value.d !== undefined) return false;
   if (
     value.kty !== "OKP" ||
     value.crv !== "Ed25519" ||
@@ -501,7 +513,9 @@ function isUsableJwk(value: unknown): value is SigJwk {
   ) {
     return false;
   }
-  if (value.alg !== undefined && value.alg !== "EdDSA") return false;
+  if (value.alg !== undefined && !isSupportedSigningAlg(value.alg)) {
+    return false;
+  }
   if (value.use !== undefined && value.use !== "sig") return false;
   if (
     Array.isArray(value.key_ops) &&

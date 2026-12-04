@@ -50,6 +50,8 @@ export interface AgentRegistrarConfig {
   };
   /** Extra scopes beyond the automatic `tos:accept`. */
   scopes?: string[];
+  /** Signing algorithms advertised in discovery (`signing_algs_supported`). */
+  signingAlgsSupported?: string[];
   providerUrl?: string;
   contact?: string;
   spec?: string;
@@ -76,6 +78,7 @@ export interface DiscoveryDocument {
   provider_name: string;
   issuer_allowlist: string[];
   required_scopes: string[];
+  signing_algs_supported?: string[];
   terms: { version: string; url: string };
   endpoints: { agent_signup: string; agent_login?: string };
   provider_url?: string;

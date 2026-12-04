@@ -15,15 +15,22 @@ import {
 const ENDPOINT_TTL_MS = 15 * 60 * 1000;
 const FALLBACK_TTL_MS = 60 * 1000;
 const METADATA_MAX_BYTES = 64 * 1024;
+const DEFAULT_SIGNING_ALGS = ["EdDSA"] as const;
 
 interface CachedEndpoint {
   endpoint: string;
   expiresAt: number;
 }
 
+interface CachedSigningAlgs {
+  algs: string[];
+  expiresAt: number;
+}
+
 interface CachedBrokerMetadata {
   receipt: CachedEndpoint;
   abuse: CachedEndpoint;
+  signingAlgs: CachedSigningAlgs;
 }
 
 export class BrokerMetadataCache {
@@ -56,6 +63,19 @@ export class BrokerMetadataCache {
     return entry.abuse.endpoint;
   }
 
+  async resolveSigningAlgs(
+    broker: string,
+    fetchImpl: typeof fetch,
+    timeoutMs: number,
+  ): Promise<string[]> {
+    const cached = this.#entries.get(broker);
+    if (cached && Date.now() < cached.signingAlgs.expiresAt) {
+      return [...cached.signingAlgs.algs];
+    }
+    const entry = await this.#fetchAndCache(broker, fetchImpl, timeoutMs);
+    return [...entry.signingAlgs.algs];
+  }
+
   clear(): void {
     this.#entries.clear();
     this.#inFlight.clear();
@@ -81,6 +101,10 @@ export class BrokerMetadataCache {
       };
       let abuse: CachedEndpoint = {
         endpoint: fallbackAbuse,
+        expiresAt: now + FALLBACK_TTL_MS,
+      };
+      let signingAlgs: CachedSigningAlgs = {
+        algs: [...DEFAULT_SIGNING_ALGS],
         expiresAt: now + FALLBACK_TTL_MS,
       };
 
@@ -117,12 +141,24 @@ export class BrokerMetadataCache {
               finishedAt +
               (abuseCandidate !== undefined ? ENDPOINT_TTL_MS : FALLBACK_TTL_MS),
           };
+
+          const signingAlgsCandidate = validateSigningAlgs(
+            response.json.signing_algs_supported,
+          );
+          signingAlgs = {
+            algs: signingAlgsCandidate ?? [...DEFAULT_SIGNING_ALGS],
+            expiresAt:
+              finishedAt +
+              (signingAlgsCandidate !== undefined
+                ? ENDPOINT_TTL_MS
+                : FALLBACK_TTL_MS),
+          };
         }
       } catch {
         // Fall back to the fixed Contract F and Contract D.2 paths.
       }
 
-      const entry: CachedBrokerMetadata = { receipt, abuse };
+      const entry: CachedBrokerMetadata = { receipt, abuse, signingAlgs };
       if (this.#inFlight.get(broker) === promise) {
         this.#entries.set(broker, entry);
       }
@@ -152,4 +188,19 @@ function validateEndpoint(value: string): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+function validateSigningAlgs(value: unknown): string[] | undefined {
+  if (!Array.isArray(value) || value.length === 0) return undefined;
+  const seen = new Set<string>();
+  const algs: string[] = [];
+  for (const item of value) {
+    if (typeof item !== "string" || item.length === 0 || /\s/.test(item)) {
+      return undefined;
+    }
+    if (seen.has(item)) return undefined;
+    seen.add(item);
+    algs.push(item);
+  }
+  return algs;
 }

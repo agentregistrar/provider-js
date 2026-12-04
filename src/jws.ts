@@ -1,10 +1,12 @@
 /**
- * Minimal compact-JWS support for the two Ed25519 token shapes this package
- * signs or verifies: Contract A assertions and Contract E receipts.
+ * Minimal compact-JWS support for the token shapes this package signs or
+ * verifies: Contract A assertions, Contract E receipts, and Contract D.2 abuse
+ * reports.
  *
- * Deliberately narrow: compact serialization only, EdDSA only, no `jku`,
- * `jwk`, or `x5u` handling. Key selection always happens outside this module
- * from a pinned JWKS or attestation.
+ * Deliberately narrow: compact serialization only, supported signing
+ * algorithms only (`SUPPORTED_SIGNING_ALGS`), no `jku`, `jwk`, or `x5u`
+ * handling. Key selection always happens outside this module from a pinned JWKS
+ * or attestation.
  */
 
 import {
@@ -20,6 +22,18 @@ import {
 import { AgentRegistrarError } from "./errors.js";
 import { isRecord } from "./http.js";
 
+export const SUPPORTED_SIGNING_ALGS = ["EdDSA"] as const;
+export type SupportedSigningAlg = (typeof SUPPORTED_SIGNING_ALGS)[number];
+
+export function isSupportedSigningAlg(
+  alg: unknown,
+): alg is SupportedSigningAlg {
+  return (
+    typeof alg === "string" &&
+    (SUPPORTED_SIGNING_ALGS as readonly string[]).includes(alg)
+  );
+}
+
 export interface JwsHeader {
   alg: string;
   typ?: string;
@@ -34,7 +48,55 @@ export interface DecodedJws {
   signature: Uint8Array;
 }
 
+interface SigningAlgorithmHandler {
+  isPublicJwk(jwk: JsonWebKey): boolean;
+  sign(privateJwk: JsonWebKey, signingInput: Uint8Array): Promise<Uint8Array>;
+  verify(
+    publicJwk: JsonWebKey,
+    signature: Uint8Array,
+    signingInput: Uint8Array,
+  ): Promise<boolean>;
+}
+
 const BASE64URL_PART = /^[A-Za-z0-9_-]+$/;
+const BASE64URL_X = /^[A-Za-z0-9_-]{43}$/;
+
+function isEd25519PublicJwk(jwk: JsonWebKey): boolean {
+  return (
+    isRecord(jwk) &&
+    jwk.kty === "OKP" &&
+    jwk.crv === "Ed25519" &&
+    typeof jwk.x === "string" &&
+    BASE64URL_X.test(jwk.x) &&
+    jwk.d === undefined &&
+    (jwk.alg === undefined || jwk.alg === "EdDSA") &&
+    (jwk.use === undefined || jwk.use === "sig")
+  );
+}
+
+const SIGNING_ALGORITHMS: Record<SupportedSigningAlg, SigningAlgorithmHandler> =
+  {
+    EdDSA: {
+      isPublicJwk: isEd25519PublicJwk,
+      async sign(privateJwk, signingInput) {
+        if (privateJwk.alg !== undefined && privateJwk.alg !== "EdDSA") {
+          throw new AgentRegistrarError(
+            "signing_failed",
+            "Private JWK alg does not match EdDSA",
+          );
+        }
+        const key = await importEd25519PrivateKey(privateJwk);
+        return signEd25519(key, signingInput);
+      },
+      async verify(publicJwk, signature, signingInput) {
+        if (signature.byteLength !== 64 || !isEd25519PublicJwk(publicJwk)) {
+          return false;
+        }
+        const key = await importEd25519PublicKey(publicJwk);
+        return verifyEd25519(key, signature, signingInput);
+      },
+    },
+  };
 
 export function decodeJws(token: string): DecodedJws {
   if (typeof token !== "string") {
@@ -85,18 +147,26 @@ export async function signJws(
   payload: Record<string, unknown>,
   privateJwk: JsonWebKey,
 ): Promise<string> {
+  const alg = header.alg;
+  if (!isSupportedSigningAlg(alg)) {
+    throw new AgentRegistrarError(
+      "signing_failed",
+      `Unsupported JWS signing algorithm: ${String(alg)}`,
+    );
+  }
+
   const encodedHeader = base64urlEncode(utf8(JSON.stringify(header)));
   const encodedPayload = base64urlEncode(utf8(JSON.stringify(payload)));
   const signingInput = utf8(`${encodedHeader}.${encodedPayload}`);
 
   let signature: Uint8Array;
   try {
-    const key = await importEd25519PrivateKey(privateJwk);
-    signature = await signEd25519(key, signingInput);
-  } catch {
+    signature = await SIGNING_ALGORITHMS[alg].sign(privateJwk, signingInput);
+  } catch (error) {
+    if (error instanceof AgentRegistrarError) throw error;
     throw new AgentRegistrarError(
       "signing_failed",
-      "Unable to sign with the configured Ed25519 key",
+      `Unable to sign with the configured ${alg} key`,
     );
   }
 
@@ -107,10 +177,15 @@ export async function verifyJwsSignature(
   decoded: DecodedJws,
   publicJwk: JsonWebKey,
 ): Promise<boolean> {
-  if (decoded.signature.byteLength !== 64) return false;
+  const alg = decoded.header.alg;
+  if (!isSupportedSigningAlg(alg)) return false;
+  if (publicJwk.alg !== undefined && publicJwk.alg !== alg) return false;
   try {
-    const key = await importEd25519PublicKey(publicJwk);
-    return await verifyEd25519(key, decoded.signature, decoded.signingInput);
+    return await SIGNING_ALGORITHMS[alg].verify(
+      publicJwk,
+      decoded.signature,
+      decoded.signingInput,
+    );
   } catch {
     return false;
   }

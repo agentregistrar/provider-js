@@ -34,6 +34,7 @@ export interface NormalizedConfig {
   };
   endpoints: { signup: string; login?: string };
   scopes: string[];
+  signingAlgsSupported?: string[];
   providerUrl?: string;
   contact?: string;
   spec?: string;
@@ -133,6 +134,9 @@ export function normalizeConfig(input: AgentRegistrarConfig): NormalizedConfig {
       : resolveUrl(input.endpoints.login, origin, "endpoints.login");
 
   const scopes = normalizeScopes(input.scopes);
+  const signingAlgsSupported = normalizeSigningAlgsSupported(
+    input.signingAlgsSupported,
+  );
 
   let providerUrl: string | undefined;
   if (input.providerUrl !== undefined) {
@@ -214,6 +218,7 @@ export function normalizeConfig(input: AgentRegistrarConfig): NormalizedConfig {
     },
     endpoints: { signup, ...(login !== undefined ? { login } : {}) },
     scopes,
+    ...(signingAlgsSupported !== undefined ? { signingAlgsSupported } : {}),
     ...(providerUrl !== undefined ? { providerUrl } : {}),
     ...(input.contact !== undefined
       ? { contact: requireString(input.contact, "contact", 512) }
@@ -338,6 +343,35 @@ function normalizeScopes(input: unknown): string[] {
     if (!scopes.includes(value)) scopes.push(value);
   }
   return scopes;
+}
+
+function normalizeSigningAlgsSupported(input: unknown): string[] | undefined {
+  if (input === undefined) return undefined;
+  if (!Array.isArray(input) || input.length === 0) {
+    throw new AgentRegistrarError(
+      "invalid_config",
+      "signingAlgsSupported must be a non-empty array of algorithm names",
+    );
+  }
+  const seen = new Set<string>();
+  const algs: string[] = [];
+  for (const value of input) {
+    if (typeof value !== "string" || value.length === 0 || /\s/.test(value)) {
+      throw new AgentRegistrarError(
+        "invalid_config",
+        "each entry in signingAlgsSupported must be a non-empty string with no whitespace",
+      );
+    }
+    if (seen.has(value)) {
+      throw new AgentRegistrarError(
+        "invalid_config",
+        `signingAlgsSupported contains duplicate algorithm: ${value}`,
+      );
+    }
+    seen.add(value);
+    algs.push(value);
+  }
+  return algs;
 }
 
 function normalizeTimeout(value: unknown): number {

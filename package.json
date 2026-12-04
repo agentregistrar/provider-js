@@ -1,6 +1,6 @@
 {
   "name": "@agentregistrar/provider",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": false,
   "description": "Optional zero-dependency provider toolkit for the Agent Identity Protocol: discovery, assertion verification, signup receipts, abuse reports, and signed webhooks.",
   "license": "Apache-2.0",
