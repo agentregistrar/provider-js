@@ -245,6 +245,7 @@ const registrar = new AgentRegistrar({
 
 - **The exact attestation is captured.** `receipt.request` contains the receipt JWS and the exact attestation that was current at signing time. Persist it in your outbox so a later renewal does not invalidate the receipt.
 - **Local preflight checks.** The client verifies attestation binding, currency, key membership, purpose, and that the private key matches the attestation's public key. The broker performs full Contract G signature verification when ingesting a receipt or abuse report.
+- **Forward-compatible JWKS handling.** JWKS fetches are capped at 256 KiB and tolerate unknown or unsupported public key entries (ignoring unusable keys while rejecting private key material and duplicate `kid`s).
 
 ## What stays in your app
 
@@ -273,6 +274,7 @@ Two pieces stay in your application code because they depend on your data model:
 | `verifyWebhookSignature(input)` | Standalone signature helper (requires explicit `secret`). |
 | `parseWebhook(input, options)` | Standalone webhook parser (requires explicit `secret`). |
 | `verifyAssertion(input, config, jwksCache?)` | Standalone assertion verifier. |
+| `SUPPORTED_SIGNING_ALGS` | Read-only tuple of signing algorithms supported by this verifier (`["EdDSA"]`). |
 | `hashDocument(content)` | Compute `sha256:<hex>` over the exact bytes of a guide or terms document. |
 
 ## Configuration
@@ -289,6 +291,7 @@ Two pieces stay in your application code because they depend on your data model:
 | `endpoints.signup` | yes | Root-relative is fine. |
 | `endpoints.login` | no | Adds `agent_login` to discovery. |
 | `scopes` | no | `tos:accept` is always included. |
+| `signingAlgsSupported` | no | Optional non-empty list of supported signing algorithms; emits `signing_algs_supported` in discovery (omitted by default). |
 | `providerUrl` | no | Must share the signup endpoint's registrable domain. |
 | `contact`, `spec`, `updatedAt`, `extensions` | no | Published verbatim. |
 | `attestation` | no | `"broker"`, `{ mode: "provider", uri }`, or omit for unverified. |
