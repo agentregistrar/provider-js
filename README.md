@@ -326,7 +326,7 @@ pnpm build
 - Hosted verification or a broker-in-the-request-path proxy.
 - Provisioning, catalogs, credentials, wallets, or payment rails.
 
-See the protocol at <https://agentidentityprotocol.dev> and the provider guides at <https://docs.agentregistrar.dev/providers/>.
+See the protocol at <https://agentidentityprotocol.dev> and the provider guides at <https://agentregistrar.dev/docs/providers/>.
 
 ## License
 
