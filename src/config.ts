@@ -26,6 +26,7 @@ export interface NormalizedConfig {
   audience: string;
   providerName: string;
   issuerAllowlist: string[];
+  attestationIssuers: string[];
   terms: {
     url: string;
     version: string;
@@ -160,14 +161,16 @@ export function normalizeConfig(input: AgentRegistrarConfig): NormalizedConfig {
     );
   }
 
-  const attestation = normalizeAttestation(
+  const normalizedAttestation = normalizeAttestation(
     input.attestation,
     origin,
     audience,
     broker,
     issuerAllowlist,
   );
+  const attestation = normalizedAttestation?.source;
 
+  let receiptAttestationIssuers: string[] = [];
   if (input.receipts !== undefined) {
     if (!isRecord(input.receipts)) {
       throw new AgentRegistrarError(
@@ -187,7 +190,20 @@ export function normalizeConfig(input: AgentRegistrarConfig): NormalizedConfig {
         "receipts.attestation is required unless attestation is configured",
       );
     }
+    receiptAttestationIssuers = normalizeReceiptAttestationIssuers(
+      input.receipts.attestationIssuer,
+    );
   }
+
+  const attestationIssuers = [
+    ...new Set([
+      ...issuerAllowlist,
+      ...(normalizedAttestation?.issuer !== undefined
+        ? [normalizedAttestation.issuer]
+        : []),
+      ...receiptAttestationIssuers,
+    ]),
+  ];
 
   if (input.webhookSecret !== undefined) {
     const secret = input.webhookSecret;
@@ -210,6 +226,7 @@ export function normalizeConfig(input: AgentRegistrarConfig): NormalizedConfig {
     audience,
     providerName,
     issuerAllowlist,
+    attestationIssuers,
     terms: {
       url: termsUrl,
       version: termsVersion,
@@ -260,15 +277,17 @@ function normalizeAttestation(
   audience: string,
   broker: string | undefined,
   issuerAllowlist: string[],
-): AttestationSource | undefined {
+): { source: AttestationSource; issuer?: string } | undefined {
   if (option === undefined || option === false) return undefined;
 
   if (option === "broker") {
-    return buildBrokerAttestationSource(
-      requireBroker(broker, issuerAllowlist),
-      origin,
-      audience,
-    );
+    return {
+      source: buildBrokerAttestationSource(
+        requireBroker(broker, issuerAllowlist),
+        origin,
+        audience,
+      ),
+    };
   }
 
   if (!isRecord(option)) {
@@ -280,20 +299,17 @@ function normalizeAttestation(
 
   if (option.mode === "broker") {
     const explicit =
-      typeof option.broker === "string"
+      option.broker !== undefined
         ? normalizeOrigin(option.broker, "attestation.broker")
         : undefined;
-    if (explicit !== undefined && !issuerAllowlist.includes(explicit)) {
-      throw new AgentRegistrarError(
-        "invalid_config",
-        "attestation.broker must also appear in issuerAllowlist",
-      );
-    }
-    return buildBrokerAttestationSource(
-      explicit ?? requireBroker(broker, issuerAllowlist),
-      origin,
-      audience,
-    );
+    return {
+      source: buildBrokerAttestationSource(
+        explicit ?? requireBroker(broker, issuerAllowlist),
+        origin,
+        audience,
+      ),
+      ...(explicit !== undefined ? { issuer: explicit } : {}),
+    };
   }
 
   if (option.mode === "provider") {
@@ -306,12 +322,39 @@ function normalizeAttestation(
         "a provider attestation URI must be on the discovery origin or a subdomain",
       );
     }
-    return { mode: "provider", uri };
+    const issuer =
+      option.issuer !== undefined
+        ? normalizeOrigin(option.issuer, "attestation.issuer")
+        : undefined;
+    return {
+      source: { mode: "provider", uri },
+      ...(issuer !== undefined ? { issuer } : {}),
+    };
   }
 
   throw new AgentRegistrarError(
     "invalid_config",
     'attestation.mode must be "broker" or "provider"',
+  );
+}
+
+function normalizeReceiptAttestationIssuers(input: unknown): string[] {
+  if (input === undefined) return [];
+  if (typeof input === "string") {
+    return [normalizeOrigin(input, "receipts.attestationIssuer")];
+  }
+  if (Array.isArray(input) && input.length > 0) {
+    return [
+      ...new Set(
+        input.map((issuer, index) =>
+          normalizeOrigin(issuer, `receipts.attestationIssuer[${index}]`),
+        ),
+      ),
+    ];
+  }
+  throw new AgentRegistrarError(
+    "invalid_config",
+    "receipts.attestationIssuer must be an origin string or non-empty array of origins",
   );
 }
 

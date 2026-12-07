@@ -107,6 +107,19 @@ export async function POST(request: Request) {
 
 The receipt is signed synchronously while the current attestation is available. Delivery is a separate, idempotent step. Pass `{ terms: { url, version, sha256 } }` to `verifySignup` and `{ terms: { url, version } }` to `receipts.issue` when a request uses non-default terms.
 
+To check your `jti` replay/idempotency table before rejecting with `409 tos_hash_mismatch` (for example, when terms changed between an initial signup and an idempotent retry), defer the terms check with `{ checkTerms: false }` and call `registrar.verifyTerms(identity)` only for new signups:
+
+```ts
+const identity = await registrar.verifySignup(request, { checkTerms: false });
+if (!identity.ok) return identity.response;
+
+const existing = await signups.findByJti(identity.jti);
+if (existing) return resolveIdempotentSignup(existing, identity);
+
+const termsCheck = await registrar.verifyTerms(identity);
+if (!termsCheck.ok) return termsCheck.response;
+```
+
 If you do not issue receipts, build the same context pointer directly:
 
 ```ts
@@ -260,9 +273,10 @@ Two pieces stay in your application code because they depend on your data model:
 | :--- | :--- |
 | `registrar.discovery(overrides?)` | Build the identity-only discovery document, with optional per-call `terms`. |
 | `registrar.discoveryResponse(overrides?)` | Return the discovery document as a `200` `Response` with CORS and cache headers, with optional per-call `terms`. |
-| `registrar.verifySignup(request, options?)` | Verify a signup assertion (`purpose: "signup"`), with optional `now` and `terms` overrides. |
+| `registrar.verifySignup(request, options?)` | Verify a signup assertion (`purpose: "signup"`), with optional `now`, `terms`, and `checkTerms` (`false` to defer `409 tos_hash_mismatch`). |
+| `registrar.verifyTerms(identity, terms?)` | Run the signup terms URL/SHA-256 check on a verified identity (pair with `verifySignup(request, { checkTerms: false })`). |
 | `registrar.verifyLogin(request, options?)` | Verify a login assertion (`purpose: "login"`), with optional `now` and `terms` overrides. |
-| `registrar.verify(request, options?)` | Shared verification entry point accepting `{ purpose?, now?, terms? }`. |
+| `registrar.verify(request, options?)` | Shared verification entry point accepting `{ purpose?, now?, terms?, checkTerms? }`. |
 | `registrar.termsReacceptanceRequired(description?, terms?)` | Return a `409 terms_reacceptance_required` `Response` for stale login terms, with optional `terms` overrides. |
 | `registrar.receipts.issue({ identity, accountId, context?, terms?, signedUpAt?, jti? })` | Sign a Contract E receipt and capture the exact attestation. |
 | `registrar.receipts.deliver(receipt)` | Perform one Contract F delivery attempt; accepts any `2xx` response as `ok: true`. |
@@ -274,6 +288,7 @@ Two pieces stay in your application code because they depend on your data model:
 | `verifyWebhookSignature(input)` | Standalone signature helper (requires explicit `secret`). |
 | `parseWebhook(input, options)` | Standalone webhook parser (requires explicit `secret`). |
 | `verifyAssertion(input, config, jwksCache?)` | Standalone assertion verifier. |
+| `verifySignupTerms(identity, terms)` | Standalone signup terms URL/SHA-256 verifier returning `{ ok: true }` or a `409 tos_hash_mismatch` failure. |
 | `SUPPORTED_SIGNING_ALGS` | Read-only tuple of signing algorithms supported by this verifier (`["EdDSA"]`). |
 | `hashDocument(content)` | Compute `sha256:<hex>` over the exact bytes of a guide or terms document. |
 
@@ -294,10 +309,11 @@ Two pieces stay in your application code because they depend on your data model:
 | `signingAlgsSupported` | no | Optional non-empty list of supported signing algorithms; emits `signing_algs_supported` in discovery (omitted by default). |
 | `providerUrl` | no | Must share the signup endpoint's registrable domain. |
 | `contact`, `spec`, `updatedAt`, `extensions` | no | Published verbatim. |
-| `attestation` | no | `"broker"`, `{ mode: "provider", uri }`, or omit for unverified. |
+| `attestation` | no | `"broker"`, `{ mode: "broker", broker? }` (may point to an external attestation broker outside `issuerAllowlist`), `{ mode: "provider", uri, issuer? }` (optional `issuer` is trusted locally and omitted from discovery), or omit for unverified. |
 | `broker` | no | Needed for `"broker"` attestation when `issuerAllowlist` has more than one entry. |
 | `receipts.key` | no | Ed25519 private JWK (object, JSON string, or resolver) to enable receipts and abuse reports. |
 | `receipts.attestation` | no | Contract G attestation JWS (or resolver); optional when top-level `attestation` is configured. |
+| `receipts.attestationIssuer` | no | Additional trusted attestation issuer origin(s) (`string \| string[]`) beyond `issuerAllowlist` for cross-broker federation. |
 | `webhookSecret` | no | Default secret(s) or resolver function for `registrar.webhooks.parse` and `registrar.webhooks.verify`. |
 | `fetch`, `timeoutMs` | no | Custom `fetch` implementation or request timeout (default 5000 ms). |
 

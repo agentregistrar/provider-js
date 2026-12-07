@@ -13,7 +13,7 @@ export type AttestationOption =
   | false
   | "broker"
   | { mode: "broker"; broker?: string }
-  | { mode: "provider"; uri: string };
+  | { mode: "provider"; uri: string; issuer?: string };
 
 export interface ReceiptConfig {
   /** Ed25519 private JWK (or JSON-encoded JWK string). Must carry `x` and may carry `kid`. */
@@ -23,6 +23,11 @@ export interface ReceiptConfig {
    * `attestation` is configured; resolve lazily on renewal if supplied.
    */
   attestation?: Resolver<string>;
+  /**
+   * Additional trusted attestation issuer origin(s) beyond `issuerAllowlist`
+   * (for cross-broker federation).
+   */
+  attestationIssuer?: string | string[];
 }
 
 export interface AgentRegistrarConfig {
@@ -115,7 +120,10 @@ export interface TermsAcceptance {
   hash?: string;
   version?: string;
   acceptedAt?: number;
-  /** False when `accepted_rp_tos_version` is older than `terms.version`. */
+  /**
+   * True when the accepted terms match the expected version (and URL / SHA-256
+   * hash when configured).
+   */
   current: boolean;
 }
 
@@ -145,6 +153,8 @@ export interface VerifyFailure {
 
 export type VerifyResult = ({ ok: true } & VerifiedIdentity) | VerifyFailure;
 
+export type TermsCheckResult = { ok: true } | VerifyFailure;
+
 export type AuthorizationInput =
   | string
   | null
@@ -162,6 +172,12 @@ export interface VerifyConfig {
   termsVersion?: string;
   termsSha256?: string;
   purpose?: Purpose;
+  /**
+   * When `false` on signup verification, skips failing with `409 tos_hash_mismatch`
+   * so callers can check `jti` idempotency first and call `verifyTerms()` /
+   * `verifySignupTerms()` for new signups. Defaults to `true`.
+   */
+  checkTerms?: boolean;
   fetch?: typeof fetch;
   timeoutMs?: number;
   now?: () => number;

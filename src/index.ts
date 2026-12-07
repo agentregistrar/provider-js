@@ -11,7 +11,12 @@ export {
 } from "./attestation.js";
 export type { ReceiptRequest } from "./receipts.js";
 export { parseWebhook, verifyWebhookSignature } from "./webhooks.js";
-export { JwksCache, verifyAssertion, type SigJwk } from "./verify.js";
+export {
+  JwksCache,
+  verifyAssertion,
+  verifySignupTerms,
+  type SigJwk,
+} from "./verify.js";
 export { sha256Tag as hashDocument } from "./crypto.js";
 export {
   SUPPORTED_SIGNING_ALGS,
@@ -54,6 +59,7 @@ export type {
   SignupConfirmedData,
   SignupConflictData,
   TermsAcceptance,
+  TermsCheckResult,
   TermsOverride,
   UnknownWebhookEvent,
   VerifiedAgent,

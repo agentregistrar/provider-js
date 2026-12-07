@@ -23,8 +23,10 @@ import {
 import type {
   AuthorizationInput,
   Purpose,
+  TermsCheckResult,
   VerifiedAgent,
   VerifiedHuman,
+  VerifiedIdentity,
   VerifyConfig,
   VerifyFailure,
   VerifyResult,
@@ -372,6 +374,15 @@ export async function verifyAssertion(
     );
   }
 
+  const jti = payload.jti;
+  if (typeof jti !== "string" || jti.length === 0) {
+    return fail(
+      401,
+      "invalid_assertion",
+      "Assertion must carry a non-empty jti",
+    );
+  }
+
   const acceptedUrl = delegation.accepted_rp_tos_url;
   const acceptedHash =
     typeof delegation.accepted_rp_tos_hash === "string"
@@ -382,38 +393,14 @@ export async function verifyAssertion(
       ? delegation.accepted_rp_tos_version
       : undefined;
 
-  if (purpose === "signup") {
-    if (
-      typeof acceptedUrl !== "string" ||
-      normalizeComparableUrl(acceptedUrl) !==
-        normalizeComparableUrl(config.termsUrl)
-    ) {
-      return fail(
-        409,
-        "tos_hash_mismatch",
-        "Accepted terms URL does not match the published terms URL",
-      );
-    }
-
-    if (
-      config.termsSha256 !== undefined &&
-      acceptedHash !== config.termsSha256
-    ) {
-      return fail(
-        409,
-        "tos_hash_mismatch",
-        "Accepted terms hash does not match the served terms bytes",
-      );
-    }
-  }
-
-  const jti = payload.jti;
-  if (typeof jti !== "string" || jti.length === 0) {
-    return fail(
-      401,
-      "invalid_assertion",
-      "Assertion must carry a non-empty jti",
-    );
+  if (purpose === "signup" && config.checkTerms !== false) {
+    const termsResult = checkSignupTerms(acceptedUrl, acceptedHash, {
+      url: config.termsUrl,
+      ...(config.termsSha256 !== undefined
+        ? { sha256: config.termsSha256 }
+        : {}),
+    });
+    if (!termsResult.ok) return termsResult;
   }
 
   let termsCurrent: boolean;
@@ -430,11 +417,18 @@ export async function verifyAssertion(
           (config.termsVersion === undefined ||
             acceptedVersion === config.termsVersion);
   } else {
-    termsCurrent =
-      config.termsVersion === undefined
-        ? true
-        : acceptedVersion !== undefined &&
-          acceptedVersion === config.termsVersion;
+    const urlMatches =
+      typeof acceptedUrl === "string" &&
+      acceptedUrl.length > 0 &&
+      normalizeComparableUrl(acceptedUrl) ===
+        normalizeComparableUrl(config.termsUrl);
+    const hashMatches =
+      config.termsSha256 === undefined || acceptedHash === config.termsSha256;
+    const versionMatches =
+      config.termsVersion === undefined ||
+      (acceptedVersion !== undefined &&
+        acceptedVersion === config.termsVersion);
+    termsCurrent = urlMatches && hashMatches && versionMatches;
   }
 
   return {
@@ -447,7 +441,12 @@ export async function verifyAssertion(
     purpose,
     jti,
     terms: {
-      url: typeof acceptedUrl === "string" ? acceptedUrl : config.termsUrl,
+      url:
+        typeof acceptedUrl === "string"
+          ? acceptedUrl
+          : purpose === "signup"
+            ? ""
+            : config.termsUrl,
       ...(acceptedHash !== undefined ? { hash: acceptedHash } : {}),
       ...(acceptedVersion !== undefined ? { version: acceptedVersion } : {}),
       ...(typeof delegation.accepted_at === "number"
@@ -457,6 +456,56 @@ export async function verifyAssertion(
     },
     claims: payload,
   };
+}
+
+/**
+ * Verify that a verified signup identity accepted the expected terms URL and
+ * optional SHA-256 hash. Returns `{ ok: true }` or a ready-to-return
+ * `409 tos_hash_mismatch` failure.
+ */
+export function verifySignupTerms(
+  identity: VerifiedIdentity,
+  terms: { url: string; sha256?: string },
+): TermsCheckResult {
+  const acceptedUrl =
+    isRecord(identity.delegation) &&
+    "accepted_rp_tos_url" in identity.delegation
+      ? identity.delegation.accepted_rp_tos_url
+      : identity.terms.url;
+  const acceptedHash =
+    isRecord(identity.delegation) &&
+    typeof identity.delegation.accepted_rp_tos_hash === "string"
+      ? identity.delegation.accepted_rp_tos_hash
+      : identity.terms.hash;
+  return checkSignupTerms(acceptedUrl, acceptedHash, terms);
+}
+
+function checkSignupTerms(
+  acceptedUrl: unknown,
+  acceptedHash: string | undefined,
+  terms: { url: string; sha256?: string },
+): TermsCheckResult {
+  if (
+    typeof acceptedUrl !== "string" ||
+    acceptedUrl.length === 0 ||
+    normalizeComparableUrl(acceptedUrl) !== normalizeComparableUrl(terms.url)
+  ) {
+    return fail(
+      409,
+      "tos_hash_mismatch",
+      "Accepted terms URL does not match the published terms URL",
+    );
+  }
+
+  if (terms.sha256 !== undefined && acceptedHash !== terms.sha256) {
+    return fail(
+      409,
+      "tos_hash_mismatch",
+      "Accepted terms hash does not match the served terms bytes",
+    );
+  }
+
+  return { ok: true };
 }
 
 function fail(

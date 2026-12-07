@@ -433,10 +433,10 @@ export async function resolveSigningMaterial(
 
   const { claims } = parsed;
 
-  if (!config.issuerAllowlist.includes(claims.iss)) {
+  if (!config.attestationIssuers.includes(claims.iss)) {
     throw new AgentRegistrarError(
       "untrusted_attestation_issuer",
-      "The attestation issuer is not in issuerAllowlist",
+      `Attestation issuer ${claims.iss} is not trusted; add it to issuerAllowlist, receipts.attestationIssuer, or attestation.issuer`,
     );
   }
   if (claims.rp.origin !== config.origin) {

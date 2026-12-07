@@ -36,19 +36,27 @@ import type {
   Purpose,
   ReceiptDeliveryResult,
   ReceiptInput,
+  TermsCheckResult,
   TermsOverride,
+  VerifiedIdentity,
   VerifyConfig,
   VerifyResult,
   WebhookInput,
   WebhookParseResult,
 } from "./types.js";
-import { JwksCache, verifyAssertion } from "./verify.js";
+import { JwksCache, verifyAssertion, verifySignupTerms } from "./verify.js";
 import { parseWebhook, verifyWebhookSignature } from "./webhooks.js";
 
 export interface VerifyOptions {
   purpose?: Purpose;
   now?: () => number;
   terms?: TermsOverride;
+  /**
+   * When `false` on signup verification, skips failing with `409 tos_hash_mismatch`
+   * so callers can run a `jti` idempotency lookup first and then call
+   * `verifyTerms()` for new signups. Defaults to `true`.
+   */
+  checkTerms?: boolean;
 }
 
 export class AgentRegistrar {
@@ -139,46 +147,16 @@ export class AgentRegistrar {
     input: AuthorizationInput,
     options: VerifyOptions = {},
   ): Promise<VerifyResult> {
-    const termsOverride = options.terms;
-    const termsUrl =
-      termsOverride?.url !== undefined
-        ? resolveUrl(termsOverride.url, this.#config.origin, "terms.url")
-        : this.#config.terms.url;
-    const termsVersion =
-      termsOverride?.version !== undefined
-        ? requireString(
-            termsOverride.version,
-            "terms.version",
-            256,
-            "invalid_input",
-          )
-        : this.#config.terms.version;
-
-    let termsSha256: string | undefined;
-    if (termsOverride?.sha256 !== undefined) {
-      if (!SHA256_TAG_PATTERN.test(termsOverride.sha256)) {
-        throw new AgentRegistrarError(
-          "invalid_input",
-          "terms.sha256 must be sha256:<64 lowercase hex>",
-        );
-      }
-      termsSha256 = termsOverride.sha256;
-    } else if (
-      termsOverride?.url !== undefined ||
-      termsOverride?.version !== undefined
-    ) {
-      termsSha256 = undefined;
-    } else {
-      termsSha256 = await this.#resolveTermsSha256();
-    }
+    const terms = await this.#resolveTerms(options.terms);
 
     return verifyAssertion(
       input,
-      this.#verifyConfig(options.purpose, options.now, {
-        termsUrl,
-        termsVersion,
-        termsSha256,
-      }),
+      this.#verifyConfig(
+        options.purpose,
+        options.now,
+        options.checkTerms,
+        terms,
+      ),
       this.#jwks,
     );
   }
@@ -189,6 +167,26 @@ export class AgentRegistrar {
     options: Omit<VerifyOptions, "purpose"> = {},
   ): Promise<VerifyResult> {
     return this.verify(input, { ...options, purpose: "signup" });
+  }
+
+  /**
+   * Verify that a previously verified signup identity accepted the current
+   * configured (or overridden) terms URL and optional SHA-256 hash.
+   *
+   * Pair with `verifySignup(request, { checkTerms: false })` when performing
+   * `jti`-first idempotency lookups before enforcing current terms on new signups.
+   */
+  async verifyTerms(
+    identity: VerifiedIdentity,
+    terms?: TermsOverride,
+  ): Promise<TermsCheckResult> {
+    const resolved = await this.#resolveTerms(terms);
+    return verifySignupTerms(identity, {
+      url: resolved.termsUrl,
+      ...(resolved.termsSha256 !== undefined
+        ? { sha256: resolved.termsSha256 }
+        : {}),
+    });
   }
 
   /**
@@ -306,9 +304,50 @@ export class AgentRegistrar {
     return resolved;
   }
 
+  async #resolveTerms(termsOverride?: TermsOverride): Promise<{
+    termsUrl: string;
+    termsVersion: string;
+    termsSha256: string | undefined;
+  }> {
+    const termsUrl =
+      termsOverride?.url !== undefined
+        ? resolveUrl(termsOverride.url, this.#config.origin, "terms.url")
+        : this.#config.terms.url;
+    const termsVersion =
+      termsOverride?.version !== undefined
+        ? requireString(
+            termsOverride.version,
+            "terms.version",
+            256,
+            "invalid_input",
+          )
+        : this.#config.terms.version;
+
+    let termsSha256: string | undefined;
+    if (termsOverride?.sha256 !== undefined) {
+      if (!SHA256_TAG_PATTERN.test(termsOverride.sha256)) {
+        throw new AgentRegistrarError(
+          "invalid_input",
+          "terms.sha256 must be sha256:<64 lowercase hex>",
+        );
+      }
+      termsSha256 = termsOverride.sha256;
+    } else if (
+      termsOverride?.url !== undefined ||
+      termsOverride?.version !== undefined
+    ) {
+      termsSha256 = undefined;
+    } else {
+      termsSha256 = await this.#resolveTermsSha256();
+    }
+
+    return { termsUrl, termsVersion, termsSha256 };
+  }
+
   #verifyConfig(
     purpose: Purpose | undefined,
     now: (() => number) | undefined,
+    checkTerms: boolean | undefined,
     terms: {
       termsUrl: string;
       termsVersion: string;
@@ -325,6 +364,7 @@ export class AgentRegistrar {
         ? { termsSha256: terms.termsSha256 }
         : {}),
       ...(purpose !== undefined ? { purpose } : {}),
+      ...(checkTerms !== undefined ? { checkTerms } : {}),
       ...(now !== undefined ? { now } : {}),
       fetch: this.#config.fetch,
       timeoutMs: this.#config.timeoutMs,
