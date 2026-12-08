@@ -1,17 +1,19 @@
 # `@agentregistrar/provider`
 
-Optional, zero-dependency provider toolkit for the Agent Identity Protocol.
+Optional, zero-dependency provider toolkit for the **Agent Identity Protocol (AIP)** and **Workload Authorization Grant (WAG)**.
 
-Accepting agent signups should take a few lines of application code, not a custom cryptography stack. This package puts the provider side of the protocol behind one small client:
+Accepting agent signups and verifying ongoing agent requests should take a few lines of application code, not a custom cryptography stack. This package puts the provider side behind one zero-dependency WebCrypto toolkit:
 
-- build a conformant `/.well-known/agent-signup.json` discovery document
-- verify signup and login assertions
-- issue Contract E signup receipts
-- deliver Contract F receipts with retry classification
-- verify inbound provider webhooks
-- submit authenticated Contract D.2 abuse reports
+- build a conformant `/.well-known/agent-signup.json` discovery document (AIP)
+- verify signup and login assertions (AIP)
+- issue Contract E signup receipts and deliver Contract F receipts with retry classification (AIP)
+- verify inbound provider webhooks and submit Contract D.2 abuse reports (AIP)
+- verify Workload Authorization Grants (`oauth-wag+jwt` / `claude_tag`), Agent Registrar gateway access tokens (`ar-gw-access+jwt`), and publish RFC 9728 Protected Resource Metadata (WAG)
 
-It is optional. Assertions verify with any JOSE library, and nothing here is required for conformance or registry listing.
+> **Building a standalone MCP server or API that only needs WAG (without AIP signup/receipts)?**
+> Use the vendor-neutral **`@agentregistrar/wag`** package instead — it ships pure-WebCrypto WAG verification, RFC 7523 / RFC 8693 token exchange helpers, RFC 8414 / RFC 9728 discovery, and drop-in Fetch/Hono/Express middleware for any WAG issuer (Anthropic Claude Managed Agents, Claude Tag, Agent Registrar, Defakto, Okta, or custom).
+
+It is optional. Assertions and WAGs verify with any JOSE library, and nothing here is required for conformance or registry listing.
 
 ## Install
 
@@ -233,6 +235,50 @@ await registrar.abuse.report({
 
 A report is a five-minute signed statement requiring a current attestation and a key with the `abuse` purpose. `abuse.report` accepts any HTTP `2xx` response from the broker as `ok: true` and surfaces optional `caseId`, `reportJti`, `verificationStatus`, `deduplicated`, `agentSuspended`, and `humanNotified` fields alongside the parsed response `body`.
 
+### Verify Workload Authorization Grants (WAG) & Gateway Access Tokens
+
+After signup — or for federated MCP/API requests — verify incoming `oauth-wag+jwt` (or `claude_tag`) assertions and `ar-gw-access+jwt` gateway tokens with zero additional dependencies:
+
+```ts
+import {
+  MemoryJtiReplayStore,
+  WagJwksCache,
+  buildProtectedResourceMetadata,
+  verifyGatewayAccessToken,
+  verifyWagToken,
+} from "@agentregistrar/provider";
+
+const wagJwks = new WagJwksCache();
+const replayStore = new MemoryJtiReplayStore();
+
+// 1. Publish RFC 9728 Protected Resource Metadata at /.well-known/oauth-protected-resource
+export function getProtectedResourceMetadata() {
+  return buildProtectedResourceMetadata({
+    resource: "https://mcp.example.com/mcp",
+    authorizationServers: ["https://agentregistrar.dev"],
+    scopesSupported: ["tools:read", "tools:execute"],
+  });
+}
+
+// 2. Verify an inbound WAG assertion (ES256, ES384, RS256, PS256, or EdDSA)
+const wag = await verifyWagToken(bearerToken, {
+  expectedIssuer: "https://agentregistrar.dev/issuers/org_123",
+  expectedAudience: "https://mcp.example.com/mcp",
+  jwksCache: wagJwks,
+  replayStore,
+});
+
+// 3. Verify an Agent Registrar gateway access token (expectedAudience & expectedOrgId required)
+const gwToken = await verifyGatewayAccessToken(gatewayBearerToken, {
+  expectedIssuer: "https://agentregistrar.dev",
+  expectedAudience: "https://gw.acme.internal/mcp",
+  expectedOrgId: "00000000-0000-4000-8000-000000000001",
+  jwksCache: wagJwks,
+});
+```
+
+> **Tip:** If your MCP server or API does not use AIP signups/receipts/webhooks, install the standalone vendor-neutral [`@agentregistrar/wag`](https://github.com/agentregistrar/wag) package for WAG verification, RFC 7523 / RFC 8693 exchanges, and drop-in request middleware.
+
 ## Why it stays small
 
 - **Zero runtime dependencies.** Uses Web Crypto only. Runs on Node.js 20+, Cloudflare Workers, Deno, and Bun.
@@ -289,8 +335,14 @@ Two pieces stay in your application code because they depend on your data model:
 | `parseWebhook(input, options)` | Standalone webhook parser (requires explicit `secret`). |
 | `verifyAssertion(input, config, jwksCache?)` | Standalone assertion verifier. |
 | `verifySignupTerms(identity, terms)` | Standalone signup terms URL/SHA-256 verifier returning `{ ok: true }` or a `409 tos_hash_mismatch` failure. |
-| `SUPPORTED_SIGNING_ALGS` | Read-only tuple of signing algorithms supported by this verifier (`["EdDSA"]`). |
+| `SUPPORTED_SIGNING_ALGS` | Read-only tuple of AIP assertion signing algorithms (`["EdDSA"]`). |
 | `hashDocument(content)` | Compute `sha256:<hex>` over the exact bytes of a guide or terms document. |
+| `verifyWagToken(jwt, options)` | Verify a WAG (`oauth-wag+jwt` / `claude_tag`) assertion across `ES256`, `ES384`, `RS256`, `PS256`, and `EdDSA` with SSRF-safe JWKS discovery and optional `jti` replay protection. |
+| `verifyGatewayAccessToken(jwt, options)` | Verify an Agent Registrar `ar-gw-access+jwt` with mandatory `expectedAudience` and `expectedOrgId`, plus `iat`/TTL checks. |
+| `buildProtectedResourceMetadata(options)` | Build an RFC 9728 `/.well-known/oauth-protected-resource` document. |
+| `WagJwksCache` | SSRF-hardened, single-flight JWKS cache for WAG issuers with `kid`-miss cooldown. |
+| `MemoryJtiReplayStore` | Bounded, self-pruning in-memory `JtiReplayStore` for single-use WAG `jti` replay protection. |
+| `WagVerificationError` / `isWagVerificationError` | Structured WAG verification error with granular `code`, OAuth `oauthError`, and HTTP `status`. |
 
 ## Configuration
 
@@ -336,6 +388,7 @@ The same shift applies to the other surfaces: one call for discovery, one for a 
 pnpm install
 pnpm typecheck
 pnpm build
+pnpm test
 ```
 
 ## Out of scope

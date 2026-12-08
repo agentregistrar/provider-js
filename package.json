@@ -1,8 +1,8 @@
 {
   "name": "@agentregistrar/provider",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": false,
-  "description": "Optional zero-dependency provider toolkit for the Agent Identity Protocol: discovery, assertion verification, signup receipts, abuse reports, and signed webhooks.",
+  "description": "Optional zero-dependency provider toolkit for the Agent Identity Protocol and Workload Authorization Grant (WAG): discovery, assertion & WAG verification, gateway access tokens, signup receipts, abuse reports, and signed webhooks.",
   "license": "Apache-2.0",
   "type": "module",
   "sideEffects": false,
@@ -35,6 +35,9 @@
     "relying-party",
     "jwt",
     "ed25519",
+    "es256",
+    "wag",
+    "workload-authorization-grant",
     "webhooks",
     "mcp"
   ],
@@ -48,9 +51,12 @@
   "scripts": {
     "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
     "prepublishOnly": "pnpm typecheck && pnpm build"
   },
   "devDependencies": {
-    "typescript": "^6.0.3"
+    "@types/node": "^22.15.0",
+    "typescript": "^6.0.3",
+    "vitest": "^3.2.4"
   }
 }
